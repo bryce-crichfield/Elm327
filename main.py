@@ -4,7 +4,7 @@ OBD Scope — Live ELM327 PID graphing tool
 Linux · PyQtGraph · ELM327 USB
 """
 
-import sys, time, json, threading, collections, os
+import sys, time, json, threading, collections, os, argparse
 
 import obd
 from obd import OBDCommand
@@ -775,9 +775,72 @@ class OBDScope(QMainWindow):
         super().closeEvent(event)
 
 
+# ── CLI test mode ─────────────────────────────────────────────────────────────
+TEST_PIDS = [
+    ("RPM",            obd.commands.RPM),
+    ("Speed",          obd.commands.SPEED),
+    ("Coolant Temp",   obd.commands.COOLANT_TEMP),
+    ("Throttle Pos",   obd.commands.THROTTLE_POS),
+    ("Engine Load",    obd.commands.ENGINE_LOAD),
+    ("Intake Air Temp",obd.commands.INTAKE_TEMP),
+]
+
+
+def run_test(device: str) -> int:
+    print(f"[test] Connecting to {device} ...")
+    try:
+        conn = obd.OBD(portstr=device, fast=False, timeout=3)
+    except Exception as exc:
+        print(f"[test] Exception during connect: {exc}")
+        return 1
+
+    if not conn.is_connected():
+        print("[test] Connection failed — check device path and ELM327 adapter.")
+        return 1
+
+    print(f"[test] Connected.  Protocol: {conn.protocol_name()}\n")
+
+    for label, cmd in TEST_PIDS:
+        try:
+            resp = conn.query(cmd)
+            if resp.is_null():
+                print(f"  {label:<20} null / not supported")
+            else:
+                v = resp.value
+                val = float(v.magnitude) if hasattr(v, "magnitude") else float(v)
+                unit = str(v.units) if hasattr(v, "units") else ""
+                print(f"  {label:<20} {val:.2f} {unit}".rstrip())
+        except Exception as exc:
+            print(f"  {label:<20} error: {exc}")
+
+    conn.close()
+    print("\n[test] Done — connection closed cleanly.")
+    return 0
+
+
 # ── Entry ─────────────────────────────────────────────────────────────────────
 def main():
-    app = QApplication(sys.argv)
+    parser = argparse.ArgumentParser(
+        description="OBD Scope — ELM327 PID graphing tool",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="  python main.py --test --device /dev/ttyUSB0",
+    )
+    parser.add_argument(
+        "--test", action="store_true",
+        help="headless connection test: connect, read PIDs, exit",
+    )
+    parser.add_argument(
+        "--device", metavar="PATH",
+        help="serial device path (required with --test)",
+    )
+    args, qt_argv = parser.parse_known_args()
+
+    if args.test:
+        if not args.device:
+            parser.error("--test requires --device PATH")
+        sys.exit(run_test(args.device))
+
+    app = QApplication([sys.argv[0]] + qt_argv)
     app.setApplicationName("OBD Scope")
     app.setStyle("Fusion")
 
